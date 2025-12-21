@@ -18,7 +18,7 @@ Hooks.once("init", () => {
     hint: "The default value for determining relative size of range bands relative to grid/token size. Change based on expected scale of maps. Recommend values between 5-10. Individual scenes are customizable via Scene Configuration",
     scope: "client",
     config: true,
-    default: 5,
+    default: 1,
     type: Number
   });
 
@@ -88,89 +88,7 @@ Hooks.once("init", () => {
     }
   });
   // --------------------------------------------------------
-
-  // Wrap the ruler’s segment label function so that the configured ranges are multiplied
-  // by the scene’s rangeBandMultiplier flag.
-  libWrapper.register(
-    "lgs-token-range-bands",
-    "Ruler.prototype._getSegmentLabel",
-    function (wrapped, ...args) {
-      // Call the original method to get the label which includes the measured distance.
-      const originalLabel = wrapped(...args);
-      const distances = game.settings.get("lgs-token-range-bands", "distanceConfig");
-      const exceedsRangeMessage = game.settings.get("lgs-token-range-bands", "exceedRangeMessage");
-      let narrativeLabel = "Range Exceeded";
-
-      // Retrieve the Range Band Multiplier from the active scene (default to 1 if not set).
-      const multiplier = canvas.scene?.getFlag("lgs-token-range-bands", "rangeBandMultiplier") || 1;
-
-      // Retrieve the measurement display option from the active scene flag (default to "narrative")
-      const measurementOption = canvas.scene?.getFlag("lgs-token-range-bands", "measurementOption") || "narrative";
-
-      // Get the drag ruler approximation setting.
-      const useApprox = game.settings.get("lgs-token-range-bands", "dragRulerApproximation");
-      const activeScene = game.scenes.active;
-      const gridtype = activeScene.grid.type;
-
-      let measuredDistance = parseFloat(originalLabel.match(/([\d.]+)/)?.[1] || 0);
-
-      if (useApprox && gridtype == 1) {
-        // --- APPROXIMATION LOGIC FOR DIAGONALS ---
-        let angleAdjustment = 1;
-        const segment = args[0];
-        if (segment && segment.ray) {
-          const dx = Math.abs(segment.ray.dx);
-          const dy = Math.abs(segment.ray.dy);
-          if (dx !== 0 || dy !== 0) {
-            const angle = Math.atan2(dy, dx);
-            const diff = Math.min(angle, Math.abs(Math.PI / 2 - angle));
-            const t = diff / (Math.PI / 4);
-            angleAdjustment = 1 - t * (1 - 0.71875);
-          }
-        }
-        for (let { name, distance } of distances.sort((a, b) => a.distance - b.distance)) {
-          const effectiveThreshold = distance * multiplier * angleAdjustment;
-          if (measuredDistance <= effectiveThreshold) {
-            narrativeLabel = name;
-            break;
-          }
-        }
-      } else {
-        // --- ORIGINAL LOGIC (No Diagonal Compensation) ---
-        for (let { name, distance } of distances.sort((a, b) => a.distance - b.distance)) {
-          if (measuredDistance <= (distance * multiplier)) {
-            narrativeLabel = name;
-            break;
-          }
-        }
-      }
-
-      // set color if range exceeded
-      if (narrativeLabel == "Range Exceeded") {
-        args[0].label._tintRGB = 721024; // dark red
-        narrativeLabel = exceedsRangeMessage;
-      } else {
-        args[0].label._tintRGB = 16777215; // white
-      }
-
-      // Return the label based on the measurement option.
-      // "narrative"  => Narrative Drag Ruler Only (narrative text only)
-      // "addToMeasurements" => Add to Measurements (numeric + narrative)
-      // "numeric"    => Only Numeric Measurements Only (numeric only)
-      switch (measurementOption) {
-        case "addToMeasurements":
-          return `${originalLabel}\n${narrativeLabel}`;
-        case "numeric":
-          return originalLabel;
-        case "narrative":
-        default:
-          return narrativeLabel;
-      }
-    },
-    "WRAPPER"
-  );
 });
-
 // =============== Distance Configuration Dialog (with Drag & Drop and Reset Button) ===============
 class DistanceConfigApp extends FormApplication {
   static get defaultOptions() {
@@ -204,7 +122,8 @@ class DistanceConfigApp extends FormApplication {
   }
 
   activateListeners(html) {
-    super.activateListeners(html);
+    const wrappedHtml = wrapHtml(html);
+    super.activateListeners(wrappedHtml);
     const app = this;
     let dragged = null;
 
@@ -234,12 +153,12 @@ class DistanceConfigApp extends FormApplication {
     }
 
     // Attach drag events to all existing rows.
-    html.find('.distance-row').each((i, row) => {
+    wrappedHtml.find('.distance-row').each((i, row) => {
       attachDragEvents($(row));
     });
 
     // Handle the Add Row button.
-    html.find('.add-row').click(ev => {
+    wrappedHtml.find('.add-row').click(ev => {
       const newRow = $(`
         <div class="distance-row" style="padding-left:20px; cursor: move; margin-bottom: 5px;" draggable="true">
           <input type="text" name="name" placeholder="Name" value="" style="width:291px; margin-right:5px;">
@@ -247,26 +166,21 @@ class DistanceConfigApp extends FormApplication {
           <i class="fas fa-trash remove-row" style="cursor:pointer;"></i>
         </div>
       `);
-      html.find('.distance-rows').append(newRow);
+      wrappedHtml.find('.distance-rows').append(newRow);
       attachDragEvents(newRow);
       app.setPosition();
     });
 
     // Handle the Reset Ranges button.
-    html.find('.reset-ranges').click(ev => {
+    wrappedHtml.find('.reset-ranges').click(ev => {
       // Define the default ranges.
-      const defaultRanges = [
-        { name: "Short Range", distance: 2 },
-        { name: "Medium Range", distance: 5 },
-        { name: "Long Range", distance: 10 },
-        { name: "Extreme Range", distance: 20 }
-      ];
+      const systemDefault = tryGetSystemValues();
       // Remove all rows except the header (assumed to be the first .distance-row).
-      const $rowsContainer = html.find('.distance-rows');
+      const $rowsContainer = wrappedHtml.find('.distance-rows');
       $rowsContainer.find('.distance-row:gt(0)').remove();
 
       // Append a row for each default range.
-      for (let range of defaultRanges) {
+      for (let range of systemDefault) {
         const newRow = $(`
           <div class="distance-row" style="padding-left:20px; cursor: move; margin-bottom: 5px;" draggable="true">
             <input type="text" name="name" placeholder="Name" value="${range.name}" style="width:291px; margin-right:5px;">
@@ -281,7 +195,7 @@ class DistanceConfigApp extends FormApplication {
     });
 
     // Handle removal of a row.
-    html.on('click', '.remove-row', ev => {
+    wrappedHtml.on('click', '.remove-row', ev => {
       $(ev.currentTarget).closest('.distance-row').remove();
       app.setPosition();
     });
@@ -290,18 +204,79 @@ class DistanceConfigApp extends FormApplication {
 
 // Initialize the distance configuration if needed.
 Hooks.once("ready", async () => {
+  let foundryGeneration = game.release.generation;
   if (!game.settings.get("lgs-token-range-bands", "distanceConfig")) {
     await game.settings.set("lgs-token-range-bands", "distanceConfig", []);
   }
+
+  if (foundryGeneration >= 13) {
+    handelLibWrapperV13();
+  }
+  else if (foundryGeneration >=11) {
+    handelLibWrapperV12();
+  }
 });
+
+Hooks.on("canvasReady", () => {
+    let foundryGeneration = game.release.generation;
+    if(foundryGeneration >= 13) {
+    // Select the measurement node you want to observe for Ruler and Token Drag Changes
+    const targetNode = document.getElementById('measurement');
+
+    const config = {
+        childList: true, subtree: true, attributeFilter: []
+    };
+
+    // The callback function that executes when mutations are observed
+    const callback = function (mutationsList, observer) {
+        // mutationsList is an array of all mutations that occurred.
+        for (const mutation of mutationsList) {
+            if (mutation.type === 'childList' && mutation.addedNodes.length > 0) {
+                let rulers = [];
+                if (mutation.target.matches(".token-ruler-labels, .distance-ruler-labels")) {
+                    let elem = document.getElementById(mutation.target.id);
+                    if (elem) {
+                        rulers.push(elem);
+                    }
+                }
+                handleFoundryV13Rulers(rulers);
+            }
+        }
+    };
+
+    //Create an observer instance linked to the callback function
+    const observer = new MutationObserver(callback);
+
+    //Start observing the target node for configured mutations
+    observer.observe(targetNode, config);
+  }
+});
+
+function handleFoundryV13Rulers(rulers){
+    for (let i = 0; i < rulers.length; i++) {
+        let rulerSegments = rulers[i].childNodes.length > 0 ? rulers[i].childNodes : rulers[i];
+        for (let j = 0; j < rulerSegments.length; j++) {
+            let measurements = [];
+            measurements.push({
+                total: rulerSegments[j].getElementsByClassName("total-measurement")[0]
+            })
+
+            measurements.forEach(measurement => {
+                if(measurement.total){
+                    measurement.total.innerText = setDistanceLabel(null,measurement.total.innerText);
+                }
+            })
+        }
+    }
+}
 
 // =============== Modify Scene Configuration Dialog ===============
 Hooks.on("renderSceneConfig", (app, html, data) => {
-  // Only modify Scene configuration dialogs (their id starts with "SceneConfig-Scene")
   if (app.id && app.id.startsWith("SceneConfig-Scene")) {
-    const gridTab = html.find('div[data-tab="grid"]');
+    const wrappedHtml = wrapHtml(html);
+    const gridTab = wrappedHtml.find('div[data-tab="grid"]');
     // Retrieve the stored Range Band Multiplier (or default to the sizeMultiplier setting)
-    const rangeBandMultiplier = app.object.getFlag("lgs-token-range-bands", "rangeBandMultiplier") ||
+    const rangeBandMultiplier = app.document.getFlag("lgs-token-range-bands", "rangeBandMultiplier") ||
       game.settings.get("lgs-token-range-bands", "sizeMultiplier");
 
     // Create the field for Range Band Multiplier.
@@ -319,14 +294,14 @@ Hooks.on("renderSceneConfig", (app, html, data) => {
     gridTab.append(rangeBandMultiplierDiv);
 
     // Create and append the dropdown for Measurement Display Option.
-    const measurementOption = app.object.getFlag("lgs-token-range-bands", "measurementOption") || "narrative";
+    const measurementOption = app.document.getFlag("lgs-token-range-bands", "measurementOption") || "narrative";
     const measurementOptionDiv = $(`
       <div class="form-group">
         <label>Measurement Display Option</label>
         <select name="flags.lgs-token-range-bands.measurementOption">
-          <option value="narrative" ${measurementOption === "narrative" ? "selected" : ""}>Narrative Drag Ruler Only</option>
-          <option value="addToMeasurements" ${measurementOption === "addToMeasurements" ? "selected" : ""}>Add to Measurements</option>
-          <option value="numeric" ${measurementOption === "numeric" ? "selected" : ""}>Only Numeric Measurements Only</option>
+          <option value="narrative" ${measurementOption === "narrative" ? "selected" : ""}>Only show narrative drag ruler</option>
+          <option value="addToMeasurements" ${measurementOption === "addToMeasurements" ? "selected" : ""}>Add narrative drag rule to measurment</option>
+          <option value="numeric" ${measurementOption === "numeric" ? "selected" : ""}>Don't show narrative drag ruler</option>
         </select>
       </div>
     `);
@@ -385,25 +360,29 @@ Hooks.on("updateScene", async (scene, updateData, options, userId) => {
 
 // =============== Token HUD Button for Range Bands ===============
 Hooks.on("renderTokenHUD", (hud, html, tokenData) => {
+  const wrappedHtml = wrapHtml(html);
+  
+  // 2. Get the token object safely
   const token = canvas.tokens.get(tokenData._id);
   if (!token) return;
 
-  // Create a new HUD button.
+  // Create the HUD button
   const btn = $(`
     <div class="control-icon" title="Toggle Range Bands">
-      <i class="fas fa-circle"></i>
+      <i class="fa-regular fa-scrubber"></i>
     </div>
   `);
 
-  btn.click(async () => {
-    // Look for any existing range-band templates for this token (global lookup by token id)
+  btn.click(async (event) => {
+    event.preventDefault();
+
+    // Look for existing range-band templates
     const existing = canvas.scene.templates.filter(t =>
-      t.flags["lgs-token-range-bands"]?.tokenId === token.id
+      t.getFlag("lgs-token-range-bands", "tokenId") === token.id
     );
 
     if (existing.length > 0) {
       const ids = existing.map(t => t.id);
-      // Player requests deletion via socket, GM deletes directly.
       if (game.user.isGM) {
         await canvas.scene.deleteEmbeddedDocuments("MeasuredTemplate", ids);
       } else {
@@ -417,31 +396,22 @@ Hooks.on("renderTokenHUD", (hud, html, tokenData) => {
       return;
     }
 
-    // Otherwise, create new global range-band templates.
-    const multiplier = canvas.scene.getFlag("lgs-token-range-bands", "rangeBandMultiplier") ||
-      game.settings.get("lgs-token-range-bands", "sizeMultiplier");
+    const multiplier = getCurrentMultiplier();
 
-    // Determine token size (using hitArea dimensions or points)
-    const sizeX = token.hitArea.width || (token.hitArea.points && token.hitArea.points[2]);
-    const sizeY = token.hitArea.height || (token.hitArea.points && token.hitArea.points[4]);
-
-    const x = token.document.x;
-    const y = token.document.y;
-    const centerX = x + sizeX / 2;
-    const centerY = y + sizeY / 2;
+    const centerX = token.center.x;
+    const centerY = token.center.y;
+    
     const color = "#0000FF";
-
     const config = game.settings.get("lgs-token-range-bands", "distanceConfig") || [];
-    // Sort the base distances in ascending order.
     const sortedDistances = config.map(item => item.distance).sort((a, b) => a - b);
-    // Compute the effective distances.
     const distances = sortedDistances.map(d => d * multiplier);
-    const colors = ["#C75153", "#D3BE82", "#BBD8AB", "#63856B", "#7aa384", "#95c7a1", "#aae3b8", "#c8fad4", "9df5b2"];
+    const colors = ["#C75153", "#D3BE82", "#BBD8AB", "#63856B", "#7aa384", "#95c7a1", "#aae3b8", "#c8fad4", "#9df5b2"];
 
-    // Create templates from the outermost inwards.
-    // Store the original (base) distance in the flags for later updating.
+    const templatesToCreate = [];
+
+    // Create templates from outermost inwards
     for (let i = distances.length - 1; i >= 0; i--) {
-      const templateData = {
+      templatesToCreate.push({
         t: "circle",
         x: centerX,
         y: centerY,
@@ -455,19 +425,25 @@ Hooks.on("renderTokenHUD", (hud, html, tokenData) => {
             rangeIndex: i,
             baseDistance: sortedDistances[i]
           }
+        },
+        ruler: {
+          text: distances[i]
         }
-      };
-      await canvas.scene.createEmbeddedDocuments("MeasuredTemplate", [templateData]);
+      });
+    }
+
+    if (templatesToCreate.length > 0) {
+      await canvas.scene.createEmbeddedDocuments("MeasuredTemplate", templatesToCreate);
     }
   });
 
-  // Append the new button to the HUD’s right-side controls.
-  html.find(".right").append(btn);
+  // 5. Append to the right column of the HUD
+  wrappedHtml.find(".right").append(btn);
 });
 
 // =============== Remove Range Band Templates When a Token Moves ===============
 Hooks.on("updateToken", async (tokenDocument, updateData, options, userId) => {
-  // Only the primary GM should handle the deletion to avoid race conditions and permission errors.
+  // Only the primary GM should handle the deletion to avoid race conditions and permission errors
   if (!game.user.isGM) return;
 
   // Only act if the token's position changes.
@@ -500,3 +476,160 @@ Hooks.on("deleteToken", async (tokenDocument, options, userId) => {
   const idsToDelete = existingTemplates.map(t => t.id);
   await canvas.scene.deleteEmbeddedDocuments("MeasuredTemplate", idsToDelete);
 });
+
+function handelLibWrapperV12() {
+
+   // handle the ruler in v11 and v12
+   libWrapper.register(
+    "lgs-token-range-bands",
+    "Ruler.prototype._getSegmentLabel",
+    function (wrapped, ...args) {
+      // Call the original method to get the label which includes the measured distance.
+      const originalLabel = wrapped(...args);
+      const segment = args[0];
+      return setDistanceLabel(segment, originalLabel);
+    },
+    "WRAPPER"
+  );
+  
+  //handle templates in v11 and v12
+  libWrapper.register(
+  "lgs-token-range-bands",
+  "MeasuredTemplate.prototype._refreshRulerText",
+  function (wrapped, ...args) {
+      // Call the original method to get the label which includes the measured distance.
+      const wrappedResult = wrapped(...args);
+      const templates = canvas.templates.placeables;
+      handelTemplateLabels(templates);
+      return wrappedResult;
+    },
+    "WRAPPER"
+  );
+}
+
+function handelLibWrapperV13() {
+ //handle templates in v13
+ libWrapper.register(
+    "lgs-token-range-bands", 
+    "foundry.canvas.placeables.MeasuredTemplate.prototype._refreshRulerText", 
+    async function (wrapped, ...args) {
+      let wrappedResult = await wrapped(...args);    
+      let templatesArrays = game.canvas.templates.children
+
+      for (let rootTemplate of templatesArrays) {
+        handelTemplateLabels(rootTemplate.children);
+      }
+      return wrappedResult;
+    },
+    "WRAPPER"
+  );
+}
+
+function handelTemplateLabels(templates){
+  for (let template of templates) {
+    if (template.ruler.text && template.ruler.text.split("\n").length === 1) {
+      template.ruler.text = setDistanceLabel(null, template.ruler.text);
+    }
+  }
+}
+
+function setDistanceLabel(segment, baseMeasurmentText) {
+    const measurementOption = canvas.scene?.getFlag("lgs-token-range-bands", "measurementOption") || "addToMeasurements";
+    let measuredDistance = parseFloat(baseMeasurmentText.match(/([\d.]+)/)?.[1] || 0);
+    const distances = game.settings.get("lgs-token-range-bands", "distanceConfig");
+    const exceedsRangeMessage = game.settings.get("lgs-token-range-bands", "exceedRangeMessage");
+    let narrativeLabel = exceedsRangeMessage;
+
+    // Retrieve the Range Band Multiplier from the active scene (default to 1 if not set).
+    const multiplier = getCurrentMultiplier();
+
+    // Get the drag ruler approximation setting.
+    const useApprox = game.settings.get("lgs-token-range-bands", "dragRulerApproximation");
+    const activeScene = game.scenes.active;
+    const gridtype = activeScene.grid.type;
+  if (useApprox && gridtype == 1) {
+    let angleAdjustment = 1;
+    if (segment && segment.ray) {
+      const dx = Math.abs(segment.ray.dx);
+      const dy = Math.abs(segment.ray.dy);
+      if (dx !== 0 || dy !== 0) {
+        const angle = Math.atan2(dy, dx);
+        const diff = Math.min(angle, Math.abs(Math.PI / 2 - angle));
+        const t = diff / (Math.PI / 4);
+        angleAdjustment = 1 - t * (1 - 0.71875);
+      }
+    }
+    for (let { name, distance } of distances.sort((a, b) => a.distance - b.distance)) {
+      const effectiveThreshold = distance * multiplier * angleAdjustment;
+      if (measuredDistance <= effectiveThreshold) {
+        narrativeLabel = name;
+        break;
+      }
+    }
+  } 
+  else {
+    for (let { name, distance } of distances.sort((a, b) => a.distance - b.distance)) {
+      const effectiveThreshold = distance * multiplier;
+      if (measuredDistance <= effectiveThreshold) {
+        narrativeLabel = name;
+        break;
+      }
+    }
+  }
+
+  if (segment && segment.label){
+    let exceedRange = (narrativeLabel == exceedsRangeMessage);
+    segment.label._tintRGB = exceedRange ? 721024 : 16777215  // Dark red and white
+  }
+
+  switch (measurementOption) {
+    case "addToMeasurements":
+      return `${baseMeasurmentText}\n${narrativeLabel}`;
+    case "narrative":
+      return narrativeLabel;
+    default:
+      return baseMeasurmentText
+  }
+}
+
+function tryGetSystemValues() {
+  const mongooseTraveler2e = [
+    { name: "Adjacent/Dogfighting (<1km)", distance: 1 },
+    { name: "Close/Dogfighting (1-10km)", distance: 2 },
+    { name: "Short(+1) (11-1250km)", distance: 4 },
+    { name: "Medium (1251-10 000km)", distance: 9 },
+    { name: "Long(-2) (10 001-25 000km)", distance: 19 },
+    { name: "Very Long(-4) (25 001-50 000km)", distance: 44 },
+    { name: "Distant(-6) (50 001km or more)", distance: 94 },
+  ];
+  const fallbackConfiguration = [
+    { name: "Short Range", distance: 2 },
+    { name: "Medium Range", distance: 5 },
+    { name: "Long Range", distance: 10 },
+    { name: "Extreme Range", distance: 20 }
+  ];
+  const systemId = game.system.id; 
+
+  switch(systemId)
+  {
+    case "mgt2e":
+      return mongooseTraveler2e;
+    default:
+      return fallbackConfiguration;
+  }
+}
+
+function wrapHtml(html){
+  let foundryGeneration = game.release.generation;
+  if(foundryGeneration >= 13)
+    return $(html)
+  
+  return html;
+}
+
+function getCurrentMultiplier() {
+    const sceneMultiplier = canvas.scene.getFlag("lgs-token-range-bands", "rangeBandMultiplier");
+    const settingMultiplier = game.settings.get("lgs-token-range-bands", "sizeMultiplier");
+    const multiplier = sceneMultiplier ?? settingMultiplier ?? 1;
+    return multiplier
+}

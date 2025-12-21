@@ -3,7 +3,7 @@
   "name": "lgs-token-range-bands",
   "title": "Lyinggods Token Range Bands",
   "description": "Supports abstracted ranges such as Close, Short, Far, etc instead fiddly numbers in feet or meters.",
-  "version": "1.1.3",
+  "version": "1.2.0",
   "authors": [
     {
       "name": "Lyinggod",
@@ -11,9 +11,9 @@
     }
   ],
   "compatibility": {
-    "minimum": "11.0.0",
-    "verified": "12.999",
-    "maximum": "12.999"
+    "minimum": "11.0",
+    "verified": "13.999",
+    "maximum": "13.999"
   },
   "systems": [
     {
